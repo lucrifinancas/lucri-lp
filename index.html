@@ -1807,6 +1807,56 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       document.getElementById('btn-av-2').disabled = !numeroValido;
     }
 
+/** LUCRI_ASSISTANT_INTEGRATION_V1: links opcionais; falhas preservam o e-mail original. */
+async function prepareEmailLinks(data, assistantUrl, fetchImpl = fetch) {
+  if (!assistantUrl) return {};
+  try {
+    const base = new URL(assistantUrl);
+    if (
+      base.protocol !== "https:" &&
+      !["localhost", "127.0.0.1"].includes(base.hostname)
+    )
+      return {};
+    const { nome, empresa, whatsapp, dor, faturamento, origem } = data;
+    const response = await fetchImpl(`${base.origin}/api/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "omit",
+      body: JSON.stringify({
+        nome,
+        empresa,
+        whatsapp,
+        dor,
+        faturamento,
+        origem,
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return {};
+    const links = await response.json();
+    for (const [key, path] of [
+      ["abrir_whatsapp", "/abrir"],
+      ["ajustar_abordagem", "/ajustar"],
+    ]) {
+      const url = new URL(links[key]);
+      if (
+        url.origin !== base.origin ||
+        url.pathname !== path ||
+        !/^#[\w-]+\.[\w-]+$/.test(url.hash) ||
+        url.search
+      )
+        return {};
+    }
+    return {
+      abrir_whatsapp: links.abrir_whatsapp,
+      ajustar_abordagem: links.ajustar_abordagem,
+      validade_links: String(links.validade_links || ""),
+    };
+  } catch {
+    return {};
+  }
+}
+
     async function enviarQuiz() {
       if (respostas.faturamento === 'Até R$30 mil') {
         if (passoAtual === 5) {
@@ -1835,7 +1885,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         await fetch(FORMSUBMIT_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify(Object.assign({ access_key: WEB3FORMS_KEY, subject: 'Novo lead — Lucri Finanças (quiz)', from_name: 'Lucri LP' }, respostas, getUtmPayload()))
+          body: JSON.stringify(Object.assign({ access_key: WEB3FORMS_KEY, subject: 'Novo lead — Lucri Finanças (quiz)', from_name: 'Lucri LP' }, respostas, getUtmPayload(), await prepareEmailLinks({ ...respostas, origem: 'LP' }, 'https://lucri-mensagem-lead.lucrifinancas-54e.workers.dev')))
         });
       } catch(e) {}
 
