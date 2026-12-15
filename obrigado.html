@@ -7,6 +7,35 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="shortcut icon" href="favicon.ico" />
   <link rel="manifest" href="manifest.json" />
+  <!-- Parâmetros V2 disponíveis antes do GTM; não cria evento ou conversão. -->
+  <script>
+    (function () {
+      try {
+        var key = 'lucri_lp_qualification_v2';
+        var raw = sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        if (!raw) return;
+        var receipt = JSON.parse(raw);
+        var age = Date.now() - receipt.created_at;
+        var data = receipt.payload;
+        if (!Number.isFinite(age) || age < 0 || age > 10 * 60 * 1000 || !data) return;
+        var high = ['30_a_100_mil', '100_a_300_mil', 'acima_300_mil'].indexOf(data.revenue_band) !== -1;
+        var valid = data.form_id === 'lucri_lp' && data.form_version === '2' && data.lead_status === 'lead' && (
+          (high && data.investment_answer === 'nao_aplicavel' && data.qualification_reason === 'revenue_above_30k' && data.step_number === 5 && data.step_name === 'faturamento') ||
+          (data.revenue_band === 'ate_30_mil' && data.investment_answer === 'sim' && data.qualification_reason === 'investment_accepted' && data.step_number === 6 && data.step_name === 'investimento')
+        );
+        if (!valid) return;
+        // Whitelist: não copiar campos desconhecidos ou dados pessoais do storage.
+        var payload = {};
+        ['form_id', 'form_version', 'step_number', 'step_name', 'revenue_band', 'investment_answer', 'lead_status', 'qualification_reason'].forEach(function (name) {
+          payload[name] = data[name];
+        });
+        window._lucriQualificationV2 = payload;
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push(payload);
+      } catch (e) {}
+    })();
+  </script>
   <!-- Google Tag Manager -->
   <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
   new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
@@ -757,7 +786,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     window.dataLayer = window.dataLayer || [];
     (function() {
       var UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
-      var payload = { event: 'lead' };
+      var payload = Object.assign({ event: 'lead' }, window._lucriQualificationV2 || {});
       UTM_KEYS.forEach(function(k) {
         var v = (window._utms && window._utms[k]) || sessionStorage.getItem(k);
         if (v) payload[k] = v;

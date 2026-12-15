@@ -1720,9 +1720,95 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     let passoAtual = 1;
 
     const STEP_NAMES = {1:'nome', 2:'whatsapp', 3:'empresa', 4:'desafio', 5:'faturamento', 6:'investimento'};
+    /** Recibo anônimo, consumido uma vez no obrigado; falhas não afetam o formulário. */
+    const LP_TRACKING_RECEIPT_KEY = 'lucri_lp_qualification_v2';
+    const LP_REVENUE_BANDS = {
+      'Até R$30 mil': 'ate_30_mil',
+      'R$30 mil a R$100 mil': '30_a_100_mil',
+      'R$100 mil a R$300 mil': '100_a_300_mil',
+      'Acima de R$300 mil': 'acima_300_mil'
+    };
+    const lpAnsweredSteps = {};
+    let lpRejectedTracked = false;
+    try { sessionStorage.removeItem(LP_TRACKING_RECEIPT_KEY); } catch (e) {}
+
+    /** Cada mensagem define todos os campos; null limpa valores anteriores no GTM V2. */
+    function lpTrackingPayload(numero) {
+      return {
+        form_id: 'lucri_lp', form_version: '2', step_number: numero,
+        step_name: STEP_NAMES[numero], revenue_band: null, investment_answer: null,
+        lead_status: null, qualification_reason: null
+      };
+    }
+
+    /** Classificação analítica fechada, sem alterar a regra comercial ou suas respostas. */
+    function lpQualification() {
+      const band = LP_REVENUE_BANDS[respostas.faturamento];
+      if (!band) return null;
+      const payload = lpTrackingPayload(band === 'ate_30_mil' ? 6 : 5);
+      payload.revenue_band = band;
+      if (band !== 'ate_30_mil') {
+        return Object.assign(payload, { investment_answer: 'nao_aplicavel', lead_status: 'lead', qualification_reason: 'revenue_above_30k' });
+      }
+      const investment = respostas.investimento_aceito;
+      if (investment !== 'sim' && investment !== 'nao') return null;
+      return Object.assign(payload, { investment_answer: investment,
+        lead_status: investment === 'sim' ? 'lead' : 'nao_lead',
+        qualification_reason: investment === 'sim' ? 'investment_accepted' : 'investment_declined' });
+    }
+
+    /** Preserva visualizações, sem atribuir a elas respostas ainda não confirmadas. */
     function trackStep(numero) {
-      window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({ event: 'quiz_step_view', step_number: numero, step_name: STEP_NAMES[numero] });
+      try {
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push(Object.assign({ event: 'quiz_step_view' }, lpTrackingPayload(numero)));
+      } catch (e) {}
+    }
+
+    /** Registra avanço validado, sem nome, telefone, empresa ou texto livre no tracking. */
+    function trackLPAnswer(numero) {
+      try {
+        let payload = lpTrackingPayload(numero);
+        if (numero === 1 && document.getElementById('q-nome').value.trim().length < 2) return;
+        if (numero === 2 && document.getElementById('btn-av-2').disabled) return;
+        if (numero === 3 && document.getElementById('q-empresa').value.trim().length < 2) return;
+        if (numero === 4 && !respostas.dor) return;
+        if (numero === 5) {
+          payload.revenue_band = LP_REVENUE_BANDS[respostas.faturamento];
+          if (!payload.revenue_band) return;
+          if (payload.revenue_band !== 'ate_30_mil') payload = lpQualification();
+        }
+        if (numero === 6) {
+          payload = lpQualification();
+          if (!payload || payload.revenue_band !== 'ate_30_mil') return;
+        }
+        const signature = JSON.stringify(payload);
+        if (lpAnsweredSteps[numero] === signature) return;
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push(Object.assign({ event: 'quiz_step_answer' }, payload));
+        lpAnsweredSteps[numero] = signature;
+      } catch (e) {}
+    }
+
+    /** Prepara parâmetros para a conversão existente; não dispara outra conversão. */
+    function rememberLPQualification() {
+      try {
+        const payload = lpQualification();
+        if (payload && payload.lead_status === 'lead') {
+          sessionStorage.setItem(LP_TRACKING_RECEIPT_KEY, JSON.stringify({ created_at: Date.now(), payload: payload }));
+        }
+      } catch (e) {}
+    }
+
+    /** Recusa comprovada no formulário; visitas diretas ao destino não geram este evento. */
+    function trackLPRejection() {
+      try {
+        const payload = lpQualification();
+        if (lpRejectedTracked || !payload || payload.lead_status !== 'nao_lead') return;
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push(Object.assign({ event: 'lp_nao_lead' }, payload));
+        lpRejectedTracked = true;
+      } catch (e) {}
     }
 
     function abrirQuiz() {
@@ -1748,6 +1834,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     }
 
     function avancar(proximo) {
+      trackLPAnswer(passoAtual);
       document.getElementById('qs-' + passoAtual).classList.remove('ativo');
       passoAtual = proximo;
       document.getElementById('qs-' + passoAtual).classList.add('ativo');
@@ -1772,6 +1859,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       respostas[campo] = btn.textContent.replace(/^[A-D]/,'').trim();
       if (campo === 'investimento') respostas.investimento_aceito = btn.dataset.value;
       if (campo === 'faturamento') {
+        delete lpAnsweredSteps[6]; // Nova confirmação condicional; não reaproveitar a anterior.
         delete respostas.investimento;
         delete respostas.investimento_aceito;
         document.querySelectorAll('#qs-6 .opcao-btn').forEach(b => {
@@ -1858,6 +1946,7 @@ async function prepareEmailLinks(data, assistantUrl, fetchImpl = fetch) {
 }
 
     async function enviarQuiz() {
+      trackLPAnswer(passoAtual);
       if (respostas.faturamento === 'Até R$30 mil') {
         if (passoAtual === 5) {
           avancar(6);
@@ -1868,6 +1957,7 @@ async function prepareEmailLinks(data, assistantUrl, fetchImpl = fetch) {
         }
         if (!respostas.investimento_aceito) return;
         if (respostas.investimento_aceito === 'nao') {
+          trackLPRejection();
           window.location.href = 'nao-lead.html';
           return;
         }
@@ -1901,7 +1991,8 @@ async function prepareEmailLinks(data, assistantUrl, fetchImpl = fetch) {
       } catch(e) {}
 
       window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({ event: 'quiz_submit' });
+      rememberLPQualification();
+      window.dataLayer.push(Object.assign({ event: 'quiz_submit' }, lpQualification() || {}));
       window.location.href = 'obrigado.html';
     }
 
