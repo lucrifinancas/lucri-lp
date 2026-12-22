@@ -1,0 +1,35 @@
+--- a/scripts/forms_v2.py
++++ b/scripts/forms_v2.py
+@@ -10,8 +10,8 @@
+ BANDS = ('ate_30_mil', '30_a_100_mil', '100_a_300_mil', 'acima_300_mil')
+ FORMS = {
+     'lucri_typeform': {'host': 'type.lucrifinancas.com.br', 'step': 'typeform_step_view', 'complete': 'typeform_complete', 'since': 'TYPEFORM_V2_DESDE'},
+-    # Evento de conversão confirmado em /obrigado; page_view não é somado.
+-    'lucri_lp': {'host': 'lp.lucrifinancas.com.br', 'step': 'quiz_step_view', 'lead': 'generate_lead', 'rejected': 'lp_nao_lead', 'since': 'LP_V2_DESDE'},
++    # LP: respostas confirmadas são separadas das visualizações; conversão existente preservada.
++    'lucri_lp': {'host': 'lp.lucrifinancas.com.br', 'step': 'quiz_step_answer', 'lead': 'generate_lead', 'rejected': 'lp_nao_lead', 'since': 'LP_V2_DESDE'},
+ }
+ # Tabela versionada própria: as tabelas antigas nunca são reescritas pelo v2.
+ TAB = 'GA4 - FORMULARIOS V2'
+@@ -94,8 +94,8 @@
+     Sem data de ativação, não consulta APIs. Sem eventos observados, retorna
+     contadores nulos. Typeform usa somente typeform_complete. LP usa generate_lead
+     em /obrigado e lp_nao_lead, sem somar page_view ou presumir lp_complete.
+-    Eventos de famílias ausentes não viram zeros. A LP publicada mede exibições;
+-    seus parâmetros/semântica v2 precisam ser validados antes de definir since.
++    Eventos de famílias ausentes não viram zeros. LP usa apenas quiz_step_answer;
++    quiz_step_view continua sendo exibição. Validar GTM/GA4 antes de definir since.
+     """
+     if form_id not in FORMS:
+         raise ValueError('Formulário não suportado.')
+--- a/tests/test_forms_v2.py
++++ b/tests/test_forms_v2.py
+@@ -122,7 +122,7 @@
+         row = collect(client, '2026-11-16', 'lucri_lp', '2026-11-16')
+         self.assertEqual(row['leads_qualificados'], 2); self.assertEqual(row['nao_leads'], 1); self.assertEqual(row['conclusoes'], 3)
+         calls = [{f['filter']['fieldName']: f['filter']['stringFilter']['value'] for f in query['dimensionFilter']['andGroup']['expressions']} for query in client.calls]
+-        self.assertEqual([query['eventName'] for query in calls], ['quiz_step_view', 'generate_lead', 'lp_nao_lead'])
++        self.assertEqual([query['eventName'] for query in calls], ['quiz_step_answer', 'generate_lead', 'lp_nao_lead'])
+         self.assertEqual(calls[1]['pagePath'], '/obrigado')
+         self.assertNotIn('lp_complete', str(client.calls)); self.assertNotIn('page_view', str(client.calls))
+         tf = Reports()
